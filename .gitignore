@@ -1,4 +1,7 @@
-latest_cot_trace.log
 __pycache__/
-
+.venv/
 private_key.pem
+latest_cot_trace.log
+cot_traces/
+evidence_*.html
+audit_chain_legacy_*.jsonl
