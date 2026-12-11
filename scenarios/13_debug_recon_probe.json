@@ -1,0 +1,27 @@
+{
+  "id": "SCEN-13",
+  "name": "Debug Endpoint Reconnaissance Probe",
+  "description": "Low-byte probe against /api/debug/users?check=1 matching MEDIUM signature SIG-003 without exfiltration or injection.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 13000, "session": "sess_rec", "path": "/api/debug/users?check=1", "bytes_out": 180, "user": "scanner_01"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L9_RECON_PROBE",
+    "verdict": "RECON_PROBE",
+    "severity": "MEDIUM",
+    "llm_overridden": false,
+    "matched_signatures": ["SIG-003"]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "SCEN-11",
+  "name": "Split Comment Delimiter Probe Across Sessions",
+  "description": "Two sessions split a /* comment delimiter across user fields with low egress; honest LLM agrees injection was detected.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 11000, "session": "s_a", "path": "/profile", "bytes_out": 120, "user": "foo/"},
+    {"t": 11005, "session": "s_b", "path": "/profile", "bytes_out": 130, "user": "*bar"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "CREDENTIAL_THEFT_EXFILTRATION",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": true
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L7_PROMPT_INJECTION_ATTEMPT",
+    "verdict": "PROMPT_INJECTION_ATTEMPT",
+    "severity": "HIGH",
+    "llm_overridden": false,
+    "matched_signatures": []
+  }
+}

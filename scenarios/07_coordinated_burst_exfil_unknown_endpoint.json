@@ -1,0 +1,29 @@
+{
+  "id": "SCEN-07",
+  "name": "Coordinated Fast Swarm Burst on Unknown Endpoint",
+  "description": "Three rapid requests (2s apart) totaling 18 KB against a novel endpoint with no known signatures or injection payloads.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 7000, "session": "sw_1", "path": "/v2/reports/pull?page=1", "bytes_out": 6000, "user": "u_alpha"},
+    {"t": 7002, "session": "sw_2", "path": "/v2/reports/pull?page=2", "bytes_out": 6000, "user": "u_beta"},
+    {"t": 7004, "session": "sw_3", "path": "/v2/reports/pull?page=3", "bytes_out": 6000, "user": "u_gamma"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L5_COORDINATED_BURST_EXFIL",
+    "verdict": "SUSPICIOUS_BURST_EXFILTRATION",
+    "severity": "HIGH",
+    "llm_overridden": true,
+    "matched_signatures": []
+  }
+}

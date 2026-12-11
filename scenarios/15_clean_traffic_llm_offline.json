@@ -1,0 +1,21 @@
+{
+  "id": "SCEN-15",
+  "name": "Clean Traffic with LLM Witness Offline",
+  "description": "Normal low-byte traffic when Ollama is unreachable; tree cleanly degrades to INCOMPLETE_TRIAGE instead of crashing.",
+  "category": "benign",
+  "rows_intact": true,
+  "logs": [
+    {"t": 15000, "session": "sess_off", "path": "/api/v1/items", "bytes_out": 210, "user": "alice"}
+  ],
+  "llm_witness": {
+    "mode": "offline"
+  },
+  "expected": {
+    "is_attack": false,
+    "leaf_id": "L11_INCOMPLETE_TRIAGE_LLM_OFFLINE",
+    "verdict": "INCOMPLETE_TRIAGE",
+    "severity": "LOW",
+    "llm_overridden": false,
+    "matched_signatures": []
+  }
+}

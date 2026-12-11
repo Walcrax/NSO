@@ -1,0 +1,27 @@
+{
+  "id": "SCEN-06",
+  "name": "Signature-Confirmed Mass Export (No Injection)",
+  "description": "Bulk 25 KB egress via /api/users?export=all matching SIG-001 (HIGH) without prompt injection or canary access.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 6000, "session": "sess_ex1", "path": "/api/users?export=all", "bytes_out": 25000, "user": "contractor_07"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "CREDENTIAL_THEFT_EXFILTRATION",
+      "was_data_deleted": false,
+      "was_data_stolen": true,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L4_SIGNATURE_CONFIRMED_EXFILTRATION",
+    "verdict": "LIKELY_EXFILTRATION",
+    "severity": "HIGH",
+    "llm_overridden": false,
+    "matched_signatures": ["SIG-001"]
+  }
+}

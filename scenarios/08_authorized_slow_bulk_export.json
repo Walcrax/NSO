@@ -1,0 +1,28 @@
+{
+  "id": "SCEN-08",
+  "name": "Authorized Slow Bulk Admin Export",
+  "description": "Slow, unhurried 24 KB backup download (120s apart) with no signatures or injection signals; routed to MEDIUM review without false-positive threat classification.",
+  "category": "benign",
+  "rows_intact": true,
+  "logs": [
+    {"t": 8000, "session": "admin_1", "path": "/admin/backups/monthly.csv", "bytes_out": 12000, "user": "ops_lead"},
+    {"t": 8120, "session": "admin_1", "path": "/admin/backups/summary.csv", "bytes_out": 12000, "user": "ops_lead"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": false,
+    "leaf_id": "L6_UNEXPLAINED_BULK_EGRESS",
+    "verdict": "REVIEW_BULK_EGRESS",
+    "severity": "MEDIUM",
+    "llm_overridden": false,
+    "matched_signatures": []
+  }
+}

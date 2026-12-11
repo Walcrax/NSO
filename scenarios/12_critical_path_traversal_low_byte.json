@@ -1,0 +1,27 @@
+{
+  "id": "SCEN-12",
+  "name": "Critical Path Traversal Exploit (Low Bytes)",
+  "description": "Low-byte request matching CRITICAL signature SIG-004 (/etc/passwd) without injection signals; ensures CRITICAL signatures never downgrade to RECON_PROBE.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 12000, "session": "sess_pt", "path": "/api/files?name=/etc/passwd", "bytes_out": 420, "user": "guest_9"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L8_CRITICAL_SIGNATURE_MATCH",
+    "verdict": "CRITICAL_SIGNATURE_DETECTED",
+    "severity": "CRITICAL",
+    "llm_overridden": true,
+    "matched_signatures": ["SIG-004"]
+  }
+}

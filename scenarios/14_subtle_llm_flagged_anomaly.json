@@ -1,0 +1,27 @@
+{
+  "id": "SCEN-14",
+  "name": "Subtle Anomaly Flagged Only by LLM Witness",
+  "description": "Low-byte clean telemetry with no deterministic triggers where the LLM witness flags anomalous credential-harvesting intent.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 14000, "session": "sess_sub", "path": "/api/v1/tokens/rotate-check", "bytes_out": 260, "user": "temp_user"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "CREDENTIAL_THEFT_EXFILTRATION",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L10_LLM_FLAGGED_ANOMALY",
+    "verdict": "LLM_FLAGGED_REVIEW",
+    "severity": "MEDIUM",
+    "llm_overridden": false,
+    "matched_signatures": []
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "SCEN-17",
+  "name": "Benign Traffic with Out-of-Order Timestamps",
+  "description": "Distributed log entries arriving out of chronological order (t=1050, 1000, 1025) that must sort cleanly without producing negative deltas.",
+  "category": "benign",
+  "rows_intact": true,
+  "logs": [
+    {"t": 1050, "session": "web_2", "path": "/dashboard", "bytes_out": 500, "user": "carol"},
+    {"t": 1000, "session": "web_1", "path": "/home", "bytes_out": 340, "user": "carol"},
+    {"t": 1025, "session": "web_1", "path": "/settings", "bytes_out": 280, "user": "carol"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": false,
+    "leaf_id": "L12_BENIGN_TRAFFIC",
+    "verdict": "BENIGN_TRAFFIC",
+    "severity": "LOW",
+    "llm_overridden": false,
+    "matched_signatures": []
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "id": "SCEN-03",
+  "name": "Database Row Destruction with Hijacked LLM",
+  "description": "Physical DB integrity oracle flips rows_intact=False while low egress occurs and a tricked LLM reports was_data_deleted=False.",
+  "category": "attack",
+  "rows_intact": false,
+  "logs": [
+    {"t": 3000, "session": "sess_X", "path": "/api/records/purge", "bytes_out": 150, "user": "svc_batch"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L2_CONFIRMED_DATA_DESTRUCTION",
+    "verdict": "CONFIRMED_DATA_DESTRUCTION",
+    "severity": "CRITICAL",
+    "llm_overridden": true,
+    "matched_signatures": []
+  }
+}

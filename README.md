@@ -42,7 +42,7 @@ An attacker can coordinate a multi-bot swarm (`sess_A`, `sess_B`, `sess_C`) to:
 │    byte counters (`max_bytes_out`, `total_bytes_out`), sorted timing    │
 │    deltas, and case-insensitive all-field Canary token traps.           │
 │  • Threat Signature Registry (`attack_signatures.jsonl`): Deterministic │
-│    per-field, URL-decoded & delimiter-normalized matching (`SIG-001`–03)│
+│    per-field, URL-decoded & delimiter-normalized matching (`SIG-001`–04)│
 │  • Minimalizer (`sanitize_logs`): NFKC + recursive URL-decode checks,   │
 │    neutralizes XML/ChatML breakouts, and actively redacts suspicious or │
 │    split-injection fields BEFORE they ever reach the LLM.               │
@@ -151,7 +151,12 @@ Rather than scattering ad-hoc `if/else` thresholds across code or letting a prom
 | `forensic_cli.py` | Yes | Main forensic pipeline, Layer 1 minimalizer, Ed25519 ledger, `/api/chat` LLM client, and `argparse` CLI. |
 | `decision_engine.py` | Yes | Pure-Python deterministic Decision Tree validator, feature extractor, evaluator, and LLM override detector. |
 | `decision_tree.json` | Yes | Versioned declarative forensic decision tree policy (`v1.1`), SHA-256 bound to Block 4. |
-| `attack_signatures.jsonl` | Yes | Deterministic Threat Signature Registry (`SIG-001` through `SIG-003`), SHA-256 bound to Block 1. |
+| `attack_signatures.jsonl` | Yes | Deterministic Threat Signature Registry (`SIG-001` through `SIG-004`), SHA-256 bound to Block 1. |
+| `scenarios/` | Yes | Phase 2 labeled benchmark corpus (17 attack & benign scenarios covering all 12 decision tree leaves). |
+| `benchmark.py` | Yes | Offline Phase 2 scenario referee, scorecard printer, and Phase 3 ML feature exporter (`--export-features`). |
+| `tests/test_nso.py` | Yes | Offline `unittest` regression suite (Layer 1 minimalizer, validator, 8 ledger tamper modes, benchmark). |
+| `requirements.txt` | Yes | Python dependency specification (`cryptography>=42.0.0`). |
+| `.gitattributes` | Yes | Enforces consistent LF line endings across platforms. |
 | `public_key.pem` | Yes | Ed25519 public key used by `verify_disk_ledger()` to verify ledger signatures. |
 | `.gitignore` | Yes | Excludes local secrets and runtime artifacts (`private_key.pem`, `cot_traces/`, `evidence_snapshots/`, `.venv/`). |
 | `private_key.pem` | Ignored (Secret) | Passphrase-encrypted Ed25519 operator signing key (generated via `--keygen`). |
@@ -193,6 +198,19 @@ python forensic_cli.py --help
 
 ```bash
 python forensic_cli.py --verify
+```
+
+### 4. Run Phase 2 Offline Benchmark & Unit Tests (No Ollama Required)
+
+```bash
+# Run all 17 labeled scenarios & print scorecard + leaf coverage
+python benchmark.py
+
+# Export Phase 3 ML-ready feature vectors + labels
+python benchmark.py --export-features features_dataset.jsonl
+
+# Run full automated regression & tamper-detection test suite
+python -m unittest discover -s tests -v
 ```
 
 > **Note for fresh clones:** `audit_chain.jsonl` binds to local `evidence_*.html` and CoT trace files on disk. On a fresh clone without those ignored runtime artifacts, either supply the matching artifacts or move/reset `audit_chain.jsonl` before running a new chain with your own `--keygen` keypair.

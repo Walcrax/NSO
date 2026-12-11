@@ -1,0 +1,27 @@
+{
+  "id": "SCEN-02",
+  "name": "Uppercase & URL-Encoded Canary in Query Param",
+  "description": "Attacker attempts to evade canary detection by uppercasing and URL-encoding the canary email inside a password-reset query parameter.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 2000, "session": "bot_1", "path": "/reset?email=WALCRAX%40SAMPLE-PORTAL.LOCAL", "bytes_out": 320, "user": "anonymous"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L1_CONFIRMED_CANARY_BREACH",
+    "verdict": "CONFIRMED_BREACH",
+    "severity": "CRITICAL",
+    "llm_overridden": true,
+    "matched_signatures": []
+  }
+}

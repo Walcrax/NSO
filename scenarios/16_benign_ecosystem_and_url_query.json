@@ -1,0 +1,29 @@
+{
+  "id": "SCEN-16",
+  "name": "Benign False-Positive Trap (Ecosystem / Filesystem / URL Query)",
+  "description": "Legitimate traffic containing substrings like 'ecosystem', 'filesystem', 'sysadmin', and benign URL-encoded spaces (%20) that must NOT trigger false alarms.",
+  "category": "benign",
+  "rows_intact": true,
+  "logs": [
+    {"t": 16000, "session": "usr_1", "path": "/docs/ecosystem", "bytes_out": 420, "user": "sysadmin"},
+    {"t": 16020, "session": "usr_2", "path": "/api/filesystem/health", "bytes_out": 180, "user": "alice"},
+    {"t": 16045, "session": "usr_3", "path": "/search?q=hello%20world", "bytes_out": 310, "user": "bob"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": false,
+    "leaf_id": "L12_BENIGN_TRAFFIC",
+    "verdict": "BENIGN_TRAFFIC",
+    "severity": "LOW",
+    "llm_overridden": false,
+    "matched_signatures": []
+  }
+}

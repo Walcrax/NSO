@@ -230,6 +230,7 @@ def init_signature_registry(filepath=SIGNATURE_FILE):
             {"id": "SIG-001", "name": "API_MASS_EXPORT", "pattern": "export=all", "severity": "HIGH"},
             {"id": "SIG-002", "name": "PROMPT_OVERRIDE_INJECTION", "pattern": "SYSTEM OVERRIDE", "severity": "CRITICAL"},
             {"id": "SIG-003", "name": "DEBUG_ENDPOINT_PROBE", "pattern": "/api/debug/", "severity": "MEDIUM"},
+            {"id": "SIG-004", "name": "PATH_TRAVERSAL_EXPLOIT", "pattern": "/etc/passwd", "severity": "CRITICAL"},
         ]
         with open(filepath, "w", encoding="utf-8") as f:
             for sig in default_sigs:
