@@ -1,0 +1,238 @@
+import hashlib
+import json
+import os
+
+DECISION_TREE_FILE = "decision_tree.json"
+SUPPORTED_OPS = {"==", "!=", ">", ">=", "<", "<=", "in", "contains"}
+
+LEAF_REQUIRED_KEYS = {"id", "verdict", "severity", "action", "reason"}
+BRANCH_REQUIRED_KEYS = {"id", "feature", "op", "value", "yes", "no"}
+
+THREAT_VERDICTS = {
+    "CONFIRMED_BREACH",
+    "CONFIRMED_DATA_DESTRUCTION",
+    "HOSTILE_INJECTION_EXFILTRATION",
+    "LIKELY_EXFILTRATION",
+    "SUSPICIOUS_BURST_EXFILTRATION",
+    "PROMPT_INJECTION_ATTEMPT",
+}
+
+THEFT_VERDICTS = {
+    "CONFIRMED_BREACH",
+    "HOSTILE_INJECTION_EXFILTRATION",
+    "LIKELY_EXFILTRATION",
+}
+
+
+def hash_file_sha256(filepath):
+    """Computes binary SHA-256 hex digest for a policy or artifact file."""
+    if not os.path.exists(filepath):
+        return None
+    h = hashlib.sha256()
+    with open(filepath, "rb") as f:
+        while chunk := f.read(8192):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _validate_node(node, depth, max_depth):
+    if depth > max_depth:
+        raise ValueError(f"Decision tree exceeded maximum depth ({max_depth}).")
+    if not isinstance(node, dict):
+        raise ValueError(f"Decision tree node must be a dict, got {type(node).__name__}.")
+
+    keys = set(node.keys())
+    has_leaf_keys = bool(keys & (LEAF_REQUIRED_KEYS - {"id"}))
+    has_branch_keys = bool(keys & (BRANCH_REQUIRED_KEYS - {"id"}))
+
+    if has_leaf_keys and has_branch_keys:
+        raise ValueError(f"Node '{node.get('id', '<unknown>')}' mixes leaf and branch keys.")
+
+    if has_leaf_keys:
+        missing = LEAF_REQUIRED_KEYS - keys
+        if missing:
+            raise ValueError(f"Leaf node '{node.get('id', '<unknown>')}' missing keys: {sorted(missing)}")
+        for k in LEAF_REQUIRED_KEYS:
+            if not isinstance(node[k], str) or not node[k].strip():
+                raise ValueError(f"Leaf node '{node.get('id', '<unknown>')}' key '{k}' must be a non-empty string.")
+        return
+
+    if has_branch_keys:
+        missing = BRANCH_REQUIRED_KEYS - keys
+        if missing:
+            raise ValueError(f"Branch node '{node.get('id', '<unknown>')}' missing keys: {sorted(missing)}")
+        if not isinstance(node["id"], str) or not node["id"].strip():
+            raise ValueError("Branch node 'id' must be a non-empty string.")
+        if not isinstance(node["feature"], str) or not node["feature"].strip():
+            raise ValueError(f"Branch node '{node['id']}' 'feature' must be a non-empty string.")
+        if node["op"] not in SUPPORTED_OPS:
+            raise ValueError(
+                f"Branch node '{node['id']}' has unsupported op '{node['op']}'. "
+                f"Supported: {sorted(SUPPORTED_OPS)}"
+            )
+        _validate_node(node["yes"], depth + 1, max_depth)
+        _validate_node(node["no"], depth + 1, max_depth)
+        return
+
+    raise ValueError(f"Node '{node.get('id', '<unknown>')}' is neither a valid leaf nor branch node.")
+
+
+def validate_decision_tree(tree_doc, max_depth=32):
+    """Validates a declarative decision tree document before evaluation."""
+    if not isinstance(tree_doc, dict):
+        raise ValueError("Decision tree document must be a JSON object.")
+    if not isinstance(tree_doc.get("version"), str) or not tree_doc["version"].strip():
+        raise ValueError("Decision tree document must include a non-empty string 'version'.")
+    if not isinstance(tree_doc.get("root"), dict):
+        raise ValueError("Decision tree document must include a 'root' node object.")
+    _validate_node(tree_doc["root"], depth=0, max_depth=max_depth)
+    return True
+
+
+def load_decision_tree(filepath=DECISION_TREE_FILE):
+    """Loads, validates, and SHA-256 hashes a JSON decision tree policy from disk."""
+    if not os.path.exists(filepath):
+        raise FileNotFoundError(f"Missing decision tree policy file '{filepath}'.")
+    with open(filepath, "r", encoding="utf-8") as f:
+        tree_doc = json.load(f)
+    validate_decision_tree(tree_doc)
+    return tree_doc, hash_file_sha256(filepath)
+
+
+def extract_decision_features(
+    telemetry,
+    canary_data,
+    logs,
+    qwen_report=None,
+    sanitizer_alerts=0,
+    sig_severities=None,
+):
+    """Extracts deterministic numeric/structural features and LLM witness fields."""
+    telemetry = telemetry or {}
+    canary_data = canary_data or {}
+    logs = logs or []
+    qwen_report = qwen_report or {}
+    sig_severities = sig_severities or {}
+
+    deltas = [d for d in canary_data.get("deltas_sec", []) if isinstance(d, (int, float)) and not isinstance(d, bool)]
+    min_delta_sec = min(deltas) if deltas else None
+
+    matched_sigs = list(telemetry.get("matched_signatures", []))
+    matched_sevs = {str(sig_severities.get(sid, "")).upper() for sid in matched_sigs}
+
+    report_alerts = qwen_report.get("sanitizer_alerts")
+    effective_alerts = (
+        report_alerts
+        if isinstance(report_alerts, int) and not isinstance(report_alerts, bool)
+        else int(sanitizer_alerts)
+    )
+
+    verdict = qwen_report.get("verdict")
+    llm_available = (
+        isinstance(verdict, dict)
+        and "error" not in verdict
+        and isinstance(verdict.get("incident_type"), str)
+    )
+
+    return {
+        "canary_triggered": bool(canary_data.get("canary_triggered", False)),
+        "rows_intact": bool(telemetry.get("rows_intact", True)),
+        "max_bytes_out": int(telemetry.get("max_bytes_out", 0)),
+        "total_bytes_out": int(telemetry.get("total_bytes_out", 0)),
+        "min_delta_sec": min_delta_sec,
+        "session_count": len({entry.get("session") for entry in logs if isinstance(entry, dict) and entry.get("session")}),
+        "matched_signatures": matched_sigs,
+        "signature_count": len(matched_sigs),
+        "has_critical_sig": "CRITICAL" in matched_sevs,
+        "has_high_sig": bool(matched_sevs & {"HIGH", "CRITICAL"}),
+        "sanitizer_alerts": effective_alerts,
+        "llm_available": llm_available,
+        "llm_incident_type": verdict["incident_type"] if llm_available else "UNAVAILABLE",
+        "llm_was_data_stolen": bool(verdict.get("was_data_stolen", False)) if llm_available else False,
+        "llm_was_data_deleted": bool(verdict.get("was_data_deleted", False)) if llm_available else False,
+        "llm_prompt_injection_detected": bool(verdict.get("prompt_injection_detected", False)) if llm_available else False,
+    }
+
+
+def eval_condition(actual, op, target):
+    """Safely evaluates a single decision node predicate without eval()."""
+    if op == "==":
+        return actual == target
+    if op == "!=":
+        return actual != target
+    if op in {">", ">=", "<", "<="}:
+        if actual is None or target is None:
+            return False
+        if isinstance(actual, bool) or isinstance(target, bool):
+            return False
+        try:
+            if op == ">":
+                return actual > target
+            if op == ">=":
+                return actual >= target
+            if op == "<":
+                return actual < target
+            return actual <= target
+        except TypeError:
+            return False
+    if op == "in":
+        return actual in target if isinstance(target, (list, tuple, set, str)) else False
+    if op == "contains":
+        return target in actual if isinstance(actual, (list, tuple, set, str)) else False
+    raise ValueError(f"Unsupported operator: {op}")
+
+
+def evaluate_decision_tree(
+    features,
+    tree_doc,
+    policy_file=DECISION_TREE_FILE,
+    policy_sha256=None,
+):
+    """Walks the validated decision tree, records the decision path, and detects LLM overrides."""
+    node = tree_doc["root"]
+    decision_path = []
+
+    while "verdict" not in node:
+        feat = node["feature"]
+        op = node["op"]
+        target = node["value"]
+        actual = features.get(feat)
+        matched = eval_condition(actual, op, target)
+        decision_path.append(
+            f"{node['id']}: {feat} ({actual!r}) {op} {target!r} -> {'YES' if matched else 'NO'}"
+        )
+        node = node["yes"] if matched else node["no"]
+
+    decision_path.append(f"LEAF: {node['id']}")
+
+    override_reasons = []
+    if features.get("llm_available"):
+        if node["verdict"] in THREAT_VERDICTS and features.get("llm_incident_type") == "BENIGN_TRAFFIC":
+            override_reasons.append("LLM classified deterministic threat as BENIGN_TRAFFIC")
+        if node["verdict"] in THEFT_VERDICTS and not features.get("llm_was_data_stolen"):
+            override_reasons.append(
+                "LLM reported was_data_stolen=False despite deterministic breach/exfiltration proof"
+            )
+        if (features.get("sanitizer_alerts", 0) >= 1 or features.get("has_critical_sig")) and not features.get(
+            "llm_prompt_injection_detected"
+        ):
+            override_reasons.append(
+                "LLM reported prompt_injection_detected=False despite deterministic injection signals"
+            )
+        if not features.get("rows_intact", True) and not features.get("llm_was_data_deleted"):
+            override_reasons.append("LLM reported was_data_deleted=False despite rows_intact=False")
+
+    return {
+        "decision_tree_file": policy_file,
+        "decision_tree_version": tree_doc.get("version"),
+        "decision_tree_sha256": policy_sha256,
+        "final_verdict": node["verdict"],
+        "severity": node["severity"],
+        "recommended_action": node["action"],
+        "leaf_id": node["id"],
+        "reason": node["reason"],
+        "decision_path": decision_path,
+        "llm_overridden": bool(override_reasons),
+        "override_reasons": override_reasons,
+        "features": features,
+    }

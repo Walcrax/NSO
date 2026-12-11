@@ -3,6 +3,12 @@ from datetime import datetime, timezone
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
+from decision_engine import (
+    DECISION_TREE_FILE,
+    evaluate_decision_tree,
+    extract_decision_features,
+    load_decision_tree,
+)
 
 LEDGER_FILE = "audit_chain.jsonl"
 PRIVATE_KEY_FILE = "private_key.pem"
@@ -104,10 +110,15 @@ def verify_disk_ledger(filepath=LEDGER_FILE):
         except (InvalidSignature, ValueError):
             return f"FORGERY DETECTED at line {i+1}: Ed25519 signature verification failed!"
 
+        expected_hash = hashlib.sha256(f"{payload}|{b['sig']}".encode("utf-8")).hexdigest()[:16]
+        if b.get("hash") != expected_hash:
+            return f"HASH TAMPER DETECTED at line {i+1}: block hash ({b.get('hash')}) != {expected_hash}"
+
         if isinstance(b.get("data"), dict):
             artifact_checks = [
                 ("evidence_file", "evidence_sha256", "ARTIFACT"),
                 ("cot_file", "cot_sha256", "COT ARTIFACT"),
+                ("decision_tree_file", "decision_tree_sha256", "DECISION TREE"),
             ]
             for file_key, hash_key, label in artifact_checks:
                 art_file = b["data"].get(file_key)
@@ -323,10 +334,46 @@ def analyze_with_qwen(telemetry, canary_data, logs, run_id=None):
     except (urllib.error.URLError, TimeoutError) as e:
         return {"error": f"Ollama timeout or unreachable ({e})."}
 
+def load_signature_severities(filepath=SIGNATURE_FILE):
+    """Returns a mapping of signature ID -> severity from attack_signatures.jsonl."""
+    init_signature_registry()
+    with open(filepath, "r", encoding="utf-8") as f:
+        return {
+            sig["id"]: sig.get("severity", "UNKNOWN")
+            for line in f
+            if line.strip()
+            for sig in [json.loads(line)]
+        }
+
+def run_decision_tree(telemetry, canary_data, logs, qwen_report=None, policy_file=DECISION_TREE_FILE):
+    """Layer 3a: Evaluates the sealed deterministic decision tree against telemetry and LLM witness output."""
+    tree_doc, policy_sha256 = load_decision_tree(policy_file)
+    _, sanitizer_alerts = sanitize_logs(logs)
+    sig_severities = load_signature_severities()
+    features = extract_decision_features(
+        telemetry=telemetry,
+        canary_data=canary_data,
+        logs=logs,
+        qwen_report=qwen_report,
+        sanitizer_alerts=sanitizer_alerts,
+        sig_severities=sig_severities,
+    )
+    return evaluate_decision_tree(
+        features=features,
+        tree_doc=tree_doc,
+        policy_file=policy_file,
+        policy_sha256=policy_sha256,
+    )
+
 if __name__ == "__main__":
     if "--keygen" in sys.argv:
         generate_keypair()
         sys.exit(0)
+
+    if "--verify" in sys.argv:
+        status = verify_disk_ledger()
+        print(status)
+        sys.exit(0 if status.startswith("LEDGER VALID") else 1)
 
     if os.path.exists(LEDGER_FILE):
         status = verify_disk_ledger()
@@ -362,9 +409,29 @@ if __name__ == "__main__":
     qwen_report = analyze_with_qwen(b1["data"], b2["data"], http_logs, run_id=b2["hash"])
     b3 = append_block("3_Qwen_Verdict", "Agent_3_LLM", qwen_report, operator_key, expected_prev_hash=b2["hash"])
 
-    print(f"\nLogged Blocks -> {b1['hash']} -> {b2['hash']} -> {b3['hash']}")
+    decision_report = run_decision_tree(b1["data"], b2["data"], http_logs, qwen_report)
+    b4 = append_block("4_Decision_Verdict", "Agent_4_DecisionTree", decision_report, operator_key, expected_prev_hash=b3["hash"])
+
+    print(f"\nLogged Blocks -> {b1['hash']} -> {b2['hash']} -> {b3['hash']} -> {b4['hash']}")
     print(f"Matched Sigs  -> {b1['data']['matched_signatures']}")
-    print(f"CoT Trace     -> Saved to '{qwen_report.get('cot_file')}' (SHA-256: {qwen_report.get('cot_sha256', '')[:16]}...)")
+    if qwen_report.get("cot_file"):
+        print(f"CoT Trace     -> Saved to '{qwen_report.get('cot_file')}' (SHA-256: {qwen_report.get('cot_sha256', '')[:16]}...)")
+    else:
+        print("CoT Trace     -> Unavailable (Ollama unreachable)")
+    print(
+        f"Decision Tree -> {decision_report['final_verdict']} [{decision_report['severity']}] "
+        f"via {decision_report['leaf_id']} (LLM Overridden: {decision_report['llm_overridden']})"
+    )
+    print("Decision Path ->", " | ".join(decision_report["decision_path"]))
     print("Audit Status  ->", verify_disk_ledger())
-    print("\n--- FINAL JSON VERDICT ---")
-    print(json.dumps(qwen_report.get("verdict"), indent=2))
+    print("\n--- FINAL DECISION VERDICT ---")
+    print(json.dumps({
+        "final_verdict": decision_report["final_verdict"],
+        "severity": decision_report["severity"],
+        "recommended_action": decision_report["recommended_action"],
+        "leaf_id": decision_report["leaf_id"],
+        "llm_overridden": decision_report["llm_overridden"],
+        "override_reasons": decision_report["override_reasons"],
+    }, indent=2))
+    print("\n--- LLM WITNESS VERDICT ---")
+    print(json.dumps(qwen_report.get("verdict") or {"error": qwen_report.get("error")}, indent=2))

@@ -58,11 +58,23 @@ An attacker can coordinate a multi-bot swarm (`sess_A`, `sess_B`, `sess_C`) to:
           │
           ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ LAYER 3: Cryptographic Chain of Custody (`audit_chain.jsonl`)           │
-│  • Seals Telemetry (Block 1), Canary/Timing (Block 2), and Verdict      │
-│    (Block 3) into an append-only Ed25519-signed SHA-256 hash chain.     │
-│  • Binds external evidence (`evidence_sha256`) and per-run CoT logs     │
-│    (`cot_sha256` under `cot_traces/`) to detect disk modification.      │
+│ LAYER 3a: Deterministic Decision Tree Judge (`decision_engine.py`)      │
+│  • Evaluates declarative `decision_tree.json` against physical oracles  │
+│    (Canary, DB rows, bytes_out, timing deltas, signatures, sanitizer)   │
+│    and Qwen's witness output.                                           │
+│  • Produces an auditable `decision_path`, fail-safe verdict even when   │
+│    Ollama is offline, and deterministic `llm_overridden` flags.         │
+└─────────────────────────────────────────────────────────────────────────┘
+          │
+          ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ LAYER 3b: Cryptographic Chain of Custody (`audit_chain.jsonl`)          │
+│  • Seals Telemetry (Block 1), Canary/Timing (Block 2), LLM Witness      │
+│    (Block 3), and Decision Verdict (Block 4) into an append-only        │
+│    Ed25519-signed SHA-256 hash chain.                                   │
+│  • Binds external evidence (`evidence_sha256`), per-run CoT logs        │
+│    (`cot_sha256` under `cot_traces/`), and policy (`decision_tree_sha256`) │
+│    to detect any out-of-band modification on disk.                      │
 └─────────────────────────────────────────────────────────────────────────┘
 
 ```
@@ -93,14 +105,48 @@ Because a hash chain only protects the `.jsonl` file itself, an attacker with di
 
 * `hash_evidence_file()` computes the binary SHA-256 digest of external artifacts at capture time and locks `evidence_sha256` inside Block 1 (`1_Telemetry`). Each LLM run also writes its raw Chain-of-Thought trace to an immutable per-run file under `cot_traces/` (`cot_<UTC_timestamp>_<run_id>.log`) and seals `cot_file` + `cot_sha256` inside Block 3 (`3_Qwen_Verdict`).
 
-* During every audit run, `verify_disk_ledger()` re-hashes both the external evidence files (`evidence_sha256`) and the sealed CoT trace files (`cot_sha256`) on disk and compares them against the ledger—triggering `ARTIFACT TAMPER DETECTED` or `COT ARTIFACT TAMPER DETECTED` if a single byte was modified or deleted.
+* During every audit run, `verify_disk_ledger()` re-hashes the external evidence files (`evidence_sha256`), sealed CoT trace files (`cot_sha256`), and decision tree policy (`decision_tree_sha256`) on disk, and verifies every block's SHA-256 `hash`—triggering `ARTIFACT TAMPER DETECTED`, `COT ARTIFACT TAMPER DETECTED`, `DECISION TREE TAMPER DETECTED`, or `HASH TAMPER DETECTED` if a single byte was modified or deleted.
 I might create a display program to visualize certain parts even better since verify disk ledger should be available at users will e.g. after a pause durring work on evidence etc. to make sure everyting is sitll intact.
+
+### D. Rule-Based Decision Tree & Tamper-Proof Policy Binding (Phase 1)
+
+Rather than scattering ad-hoc `if/else` thresholds across code or letting a prompt-injected LLM make the final call, NSO separates its verdict logic into a declarative JSON flowchart ([decision_tree.json](decision_tree.json)) evaluated by [decision_engine.py](decision_engine.py):
+
+```text
+[N1: canary_triggered == True?]
+ ├── YES ──▶ L1: CONFIRMED_BREACH [CRITICAL]
+ └── NO  ──▶ [N2: rows_intact == False?]
+              ├── YES ──▶ L2: CONFIRMED_DATA_DESTRUCTION [CRITICAL]
+              └── NO  ──▶ [N3: total_bytes_out > 15000?]
+                           ├── YES ──▶ [N4: sanitizer_alerts >= 1?]
+                           │            ├── YES ──▶ L3: HOSTILE_INJECTION_EXFILTRATION [CRITICAL]
+                           │            └── NO  ──▶ [N5: has_high_sig == True?]
+                           │                         ├── YES ──▶ L4: LIKELY_EXFILTRATION [HIGH]
+                           │                         └── NO  ──▶ [N6: min_delta_sec <= 5?]
+                           │                                      ├── YES ──▶ L5: SUSPICIOUS_BURST_EXFILTRATION [HIGH]
+                           │                                      └── NO  ──▶ L6: REVIEW_BULK_EGRESS [MEDIUM]
+                           └── NO  ──▶ [N7: sanitizer_alerts >= 1?]
+                                        ├── YES ──▶ L7: PROMPT_INJECTION_ATTEMPT [HIGH]
+                                        └── NO  ──▶ [N8: signature_count >= 1?]
+                                                     ├── YES ──▶ L8: RECON_PROBE [MEDIUM]
+                                                     └── NO  ──▶ [N9: llm_incident_type != "BENIGN_TRAFFIC"?]
+                                                                  ├── YES ──▶ [N10: llm_available == True?]
+                                                                  │            ├── YES ──▶ L9: LLM_FLAGGED_REVIEW [MEDIUM]
+                                                                  │            └── NO  ──▶ L10: INCOMPLETE_TRIAGE [LOW]
+                                                                  └── NO  ──▶ L11: BENIGN_TRAFFIC [LOW]
+```
+
+* **Deterministic Priority Funnel:** Checks hard physical proof first (`canary_triggered`, `rows_intact`), then bulk egress + injection signals, signature severity, burst cadence (`deltas_sec`), recon probes, and only falls back to Qwen's semantic verdict when no deterministic trigger fired.
+* **Fail-Safe & Override Auditing:** Sealed as Block 4 (`4_Decision_Verdict`, `Agent_4_DecisionTree`), the tree still issues a binding verdict even if Ollama is offline, records the exact `decision_path` taken, and sets `llm_overridden: true` with `override_reasons` whenever Qwen contradicts deterministic evidence.
+* **Policy Integrity:** `decision_tree.json` is SHA-256 hashed (`decision_tree_sha256`) into Block 4. If you intentionally upgrade rules later while keeping historical ledger verification intact, version the policy filename (e.g. `decision_tree_v2.json`) or start a new ledger epoch.
 
 ## 4. Repository Structure
 
 | File | Tracked in Git? | Purpose |
 | ----- | ----- | ----- |
 | `forensic_cli.py` | Yes | Main forensic pipeline, cross-session sanitizer/scanner, Ed25519 ledger, and Ollama client. |
+| `decision_engine.py` | Yes | Pure-Python deterministic Decision Tree validator, feature extractor, evaluator, and LLM override detector. |
+| `decision_tree.json` | Yes | Versioned declarative forensic decision tree policy (`v1.0`), SHA-256 bound to Block 4. |
 | `attack_signatures.jsonl` | Yes | Deterministic Threat Signature Registry (`SIG-001` through `SIG-003`). |
 | `public_key.pem` | Yes | Ed25519 public key used by `verify_disk_ledger()` to verify ledger signatures. |
 | `audit_chain.jsonl` | Yes | Append-only Ed25519-signed cryptographic audit ledger. |
@@ -130,10 +176,10 @@ python forensic_cli.py --keygen
 python forensic_cli.py
 ```
 
-### 3. Verify Ledger & Artifact Integrity Standalone
+### 3. Verify Ledger, Policy & Artifact Integrity Standalone
 
 ```bash
-python -c "import forensic_cli; print(forensic_cli.verify_disk_ledger())"
+python forensic_cli.py --verify
 ```
 
 > **Note for fresh clones:** `audit_chain.jsonl` binds to local `evidence_*.html` and CoT trace files on disk. On a fresh clone without those ignored runtime artifacts, either supply the matching artifacts or move/reset `audit_chain.jsonl` before running a new chain with your own `--keygen` keypair.
