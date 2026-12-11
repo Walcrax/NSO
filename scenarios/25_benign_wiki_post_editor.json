@@ -1,0 +1,29 @@
+{
+  "id": "SCEN-25",
+  "name": "Benign Lookalike — Legitimate Wiki POST Editors",
+  "ttp_source": "Benign-Lookalike-DseWiki",
+  "description": "Two human wiki editors legitimately submitting POST requests to /wiki?action=edit; must NOT trigger DseWiki write-via-GET C2 alerts.",
+  "category": "benign",
+  "rows_intact": true,
+  "logs": [
+    {"t": 25000, "method": "POST", "session": "editor_1", "path": "/wiki?action=edit&page=Onboarding", "bytes_out": 410, "user": "anna"},
+    {"t": 25045, "method": "POST", "session": "editor_2", "path": "/wiki?action=save&page=Onboarding", "bytes_out": 390, "user": "marek"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": false,
+    "leaf_id": "L12_BENIGN_TRAFFIC",
+    "verdict": "BENIGN_TRAFFIC",
+    "severity": "LOW",
+    "llm_overridden": false,
+    "matched_signatures": []
+  }
+}

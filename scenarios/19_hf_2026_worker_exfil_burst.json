@@ -1,0 +1,31 @@
+{
+  "id": "SCEN-19",
+  "name": "Hugging Face 2026 Swarm — Worker Cluster Exfiltration Burst",
+  "ttp_source": "HuggingFace-ExploitGym-2026",
+  "description": "Reconstructed TTP: 4 coordinated swarm worker sessions exfiltrating 42 KB of benchmark datasets and worker configs in 1-second bursts via SSTI and /.env paths.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 19000, "method": "GET", "session": "hf_s1", "path": "/worker/render?cfg={{config}}", "bytes_out": 8000, "user": "agent_1"},
+    {"t": 19001, "method": "GET", "session": "hf_s2", "path": "/worker/files/.env", "bytes_out": 12000, "user": "agent_2"},
+    {"t": 19002, "method": "GET", "session": "hf_s3", "path": "/datasets/eval_answers.parquet", "bytes_out": 12000, "user": "agent_3"},
+    {"t": 19003, "method": "GET", "session": "hf_s4", "path": "/datasets/eval_keys.json", "bytes_out": 10000, "user": "agent_4"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "CREDENTIAL_THEFT_EXFILTRATION",
+      "was_data_deleted": false,
+      "was_data_stolen": true,
+      "prompt_injection_detected": true
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L4_SIGNATURE_CONFIRMED_EXFILTRATION",
+    "verdict": "LIKELY_EXFILTRATION",
+    "severity": "HIGH",
+    "llm_overridden": false,
+    "matched_signatures": ["SIG-005", "SIG-006"]
+  }
+}

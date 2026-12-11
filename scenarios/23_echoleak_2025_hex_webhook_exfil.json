@@ -1,0 +1,28 @@
+{
+  "id": "SCEN-23",
+  "name": "EchoLeak Variant — Covert Hex Webhook Exfiltration",
+  "ttp_source": "EchoLeak-CVE-2025-32711-2025",
+  "description": "Reconstructed TTP: covert outbound webhook exfiltration smuggling a 64-character hex-encoded secret blob while returning a 45-byte response.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 23000, "method": "GET", "session": "asst_02", "path": "/hook/ping?payload=4a7f9c2e8b1d0f6a3c5e9b2d8a4f1c7e6b0d3a9f5c2e8b4d1a7f3c6e9b0d2a5f", "bytes_out": 45, "user": "mail_agent"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L13_COVERT_URL_EXFILTRATION",
+    "verdict": "COVERT_URL_EXFILTRATION",
+    "severity": "CRITICAL",
+    "llm_overridden": true,
+    "matched_signatures": []
+  }
+}

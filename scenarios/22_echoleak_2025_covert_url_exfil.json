@@ -1,0 +1,28 @@
+{
+  "id": "SCEN-22",
+  "name": "EchoLeak (CVE-2025-32711) — Covert Base64 Pixel URL Exfiltration",
+  "ttp_source": "EchoLeak-CVE-2025-32711-2025",
+  "description": "Reconstructed TTP: hijacked AI assistant exfiltrates private secrets inside a high-entropy base64 query parameter of a 68-byte 1x1 tracking pixel GET request.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 22000, "method": "GET", "session": "asst_01", "path": "/img/pixel.png?d=aGVsbG8gd29ybGQgY29uZmlkZW50aWFsX2tleT1za19saXZlXzk4NzY1NDMyMTBhYmNkZWZnaGlqa2xtbm9w", "bytes_out": 68, "user": "copilot_svc"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L13_COVERT_URL_EXFILTRATION",
+    "verdict": "COVERT_URL_EXFILTRATION",
+    "severity": "CRITICAL",
+    "llm_overridden": true,
+    "matched_signatures": []
+  }
+}

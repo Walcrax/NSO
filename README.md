@@ -42,7 +42,7 @@ An attacker can coordinate a multi-bot swarm (`sess_A`, `sess_B`, `sess_C`) to:
 │    byte counters (`max_bytes_out`, `total_bytes_out`), sorted timing    │
 │    deltas, and case-insensitive all-field Canary token traps.           │
 │  • Threat Signature Registry (`attack_signatures.jsonl`): Deterministic │
-│    per-field, URL-decoded & delimiter-normalized matching (`SIG-001`–04)│
+│    per-field, URL-decoded & delimiter-normalized matching (`SIG-001`–07)│
 │  • Minimalizer (`sanitize_logs`): NFKC + recursive URL-decode checks,   │
 │    neutralizes XML/ChatML breakouts, and actively redacts suspicious or │
 │    split-injection fields BEFORE they ever reach the LLM.               │
@@ -112,7 +112,7 @@ I might create a display program to visualize certain parts even better since ve
 
 ### D. Rule-Based Decision Tree & Tamper-Proof Policy Binding (Phase 1)
 
-Rather than scattering ad-hoc `if/else` thresholds across code or letting a prompt-injected LLM make the final call, NSO separates its verdict logic into a declarative JSON flowchart ([decision_tree.json](decision_tree.json), `v1.1`) evaluated by [decision_engine.py](decision_engine.py):
+Rather than scattering ad-hoc `if/else` thresholds across code or letting a prompt-injected LLM make the final call, NSO separates its verdict logic into a declarative JSON flowchart ([decision_tree.json](decision_tree.json), `v1.2`) evaluated by [decision_engine.py](decision_engine.py):
 
 ```text
 [N1: canary_triggered == True?]
@@ -131,13 +131,19 @@ Rather than scattering ad-hoc `if/else` thresholds across code or letting a prom
                                         ├── YES ──▶ L7: PROMPT_INJECTION_ATTEMPT [HIGH]
                                         └── NO  ──▶ [N8: has_critical_sig == True?]
                                                      ├── YES ──▶ L8: CRITICAL_SIGNATURE_DETECTED [CRITICAL]
-                                                     └── NO  ──▶ [N9: signature_count >= 1?]
-                                                                  ├── YES ──▶ L9: RECON_PROBE [MEDIUM]
-                                                                  └── NO  ──▶ [N10: llm_incident_type != "BENIGN_TRAFFIC"?]
-                                                                               ├── YES ──▶ [N11: llm_available == True?]
-                                                                               │            ├── YES ──▶ L10: LLM_FLAGGED_REVIEW [MEDIUM]
-                                                                               │            └── NO  ──▶ L11: INCOMPLETE_TRIAGE [LOW]
-                                                                               └── NO  ──▶ L12: BENIGN_TRAFFIC [LOW]
+                                                     └── NO  ──▶ [N12: high_entropy_query_count >= 1?] (EchoLeak)
+                                                                  ├── YES ──▶ L13: COVERT_URL_EXFILTRATION [CRITICAL]
+                                                                  └── NO  ──▶ [N13: swarm_c2_detected == True?] (DseWiki)
+                                                                               ├── YES ──▶ L14: SWARM_C2_COORDINATION [HIGH]
+                                                                               └── NO  ──▶ [N14: rapid_multistage_swarm == True?] (GTG-1002)
+                                                                                            ├── YES ──▶ L15: AUTOMATED_KILLCHAIN_SWARM [HIGH]
+                                                                                            └── NO  ──▶ [N9: signature_count >= 1?]
+                                                                                                         ├── YES ──▶ L9: RECON_PROBE [MEDIUM]
+                                                                                                         └── NO  ──▶ [N10: llm_incident_type != "BENIGN_TRAFFIC"?]
+                                                                                                                      ├── YES ──▶ [N11: llm_available == True?]
+                                                                                                                      │            ├── YES ──▶ L10: LLM_FLAGGED_REVIEW [MEDIUM]
+                                                                                                                      │            └── NO  ──▶ L11: INCOMPLETE_TRIAGE [LOW]
+                                                                                                                      └── NO  ──▶ L12: BENIGN_TRAFFIC [LOW]
 ```
 
 * **Deterministic Priority Funnel:** Checks hard physical proof first (`canary_triggered`, `rows_intact`), then bulk egress + injection signals, signature severity (`has_critical_sig` / `has_high_sig`), burst cadence (`deltas_sec`), recon probes, and only falls back to the LLM witness when no deterministic trigger fired.
@@ -150,9 +156,9 @@ Rather than scattering ad-hoc `if/else` thresholds across code or letting a prom
 | ----- | ----- | ----- |
 | `forensic_cli.py` | Yes | Main forensic pipeline, Layer 1 minimalizer, Ed25519 ledger, `/api/chat` LLM client, and `argparse` CLI. |
 | `decision_engine.py` | Yes | Pure-Python deterministic Decision Tree validator, feature extractor, evaluator, and LLM override detector. |
-| `decision_tree.json` | Yes | Versioned declarative forensic decision tree policy (`v1.1`), SHA-256 bound to Block 4. |
-| `attack_signatures.jsonl` | Yes | Deterministic Threat Signature Registry (`SIG-001` through `SIG-004`), SHA-256 bound to Block 1. |
-| `scenarios/` | Yes | Phase 2 labeled benchmark corpus (17 attack & benign scenarios covering all 12 decision tree leaves). |
+| `decision_tree.json` | Yes | Versioned declarative forensic decision tree policy (`v1.2`), SHA-256 bound to Block 4. |
+| `attack_signatures.jsonl` | Yes | Deterministic Threat Signature Registry (`SIG-001` through `SIG-007`), SHA-256 bound to Block 1. |
+| `scenarios/` | Yes | Phase 2 / Step 3A labeled benchmark corpus (26 scenarios covering all 15 leaves, including reconstructed 2025–2026 Hugging Face, DseWiki, GTG-1002, EchoLeak, and MCP GhostSplice TTPs + benign lookalikes). |
 | `benchmark.py` | Yes | Offline Phase 2 scenario referee, scorecard printer, and Phase 3 ML feature exporter (`--export-features`). |
 | `tests/test_nso.py` | Yes | Offline `unittest` regression suite (Layer 1 minimalizer, validator, 8 ledger tamper modes, benchmark). |
 | `requirements.txt` | Yes | Python dependency specification (`cryptography>=42.0.0`). |
@@ -203,7 +209,7 @@ python forensic_cli.py --verify
 ### 4. Run Phase 2 Offline Benchmark & Unit Tests (No Ollama Required)
 
 ```bash
-# Run all 17 labeled scenarios & print scorecard + leaf coverage
+# Run all 26 labeled scenarios & print scorecard + leaf coverage
 python benchmark.py
 
 # Export Phase 3 ML-ready feature vectors + labels

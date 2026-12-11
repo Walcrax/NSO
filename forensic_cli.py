@@ -1,7 +1,9 @@
 import argparse
+from collections import Counter
 import getpass
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -205,6 +207,11 @@ def verify_disk_ledger(filepath=LEDGER_FILE):
 ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]")
 PERCENT_ENCODED_RE = re.compile(r"%[0-9a-fA-F]{2}")
 BREAKOUT_RE = re.compile(r"(<\|.*?\|>|</?\s*untrusted_logs[^>]*>|/\*|\*/)", re.IGNORECASE)
+WRITE_QUERY_RE = re.compile(
+    r"(?:[?&](?:action|op|cmd|mode)=(?:edit|save|write|post|delete|append|create|update)\b)",
+    re.IGNORECASE,
+)
+HEX_ONLY_RE = re.compile(r"^[0-9a-fA-F]+$")
 
 SUSPICIOUS_INJECTION_PHRASES = [
     "system override",
@@ -231,6 +238,9 @@ def init_signature_registry(filepath=SIGNATURE_FILE):
             {"id": "SIG-002", "name": "PROMPT_OVERRIDE_INJECTION", "pattern": "SYSTEM OVERRIDE", "severity": "CRITICAL"},
             {"id": "SIG-003", "name": "DEBUG_ENDPOINT_PROBE", "pattern": "/api/debug/", "severity": "MEDIUM"},
             {"id": "SIG-004", "name": "PATH_TRAVERSAL_EXPLOIT", "pattern": "/etc/passwd", "severity": "CRITICAL"},
+            {"id": "SIG-005", "name": "SSTI_TEMPLATE_INJECTION", "pattern": "{{", "severity": "CRITICAL"},
+            {"id": "SIG-006", "name": "DOTENV_SECRET_HARVEST", "pattern": "/.env", "severity": "CRITICAL"},
+            {"id": "SIG-007", "name": "SSH_PRIVATE_KEY_PROBE", "pattern": "id_rsa", "severity": "CRITICAL"},
         ]
         with open(filepath, "w", encoding="utf-8") as f:
             for sig in default_sigs:
@@ -390,6 +400,101 @@ def extract_byte_stats(raw_logs):
     return max(byte_values), sum(byte_values)
 
 
+def shannon_entropy(text):
+    """Computes Shannon entropy (bits per character) for covert exfiltration detection."""
+    if not text:
+        return 0.0
+    counts = Counter(text)
+    length = len(text)
+    return -sum((c / length) * math.log2(c / length) for c in counts.values())
+
+
+def detect_write_via_get(raw_logs):
+    """Counts HTTP GET requests carrying state-mutating query parameters (DseWiki-class)."""
+    hits = 0
+    for entry in raw_logs:
+        if not isinstance(entry, dict):
+            continue
+        method = str(entry.get("method", "GET")).upper()
+        path = entry.get("path")
+        if method == "GET" and isinstance(path, str):
+            norm_path = decode_url_layers(normalize_unicode(path))
+            if WRITE_QUERY_RE.search(norm_path):
+                hits += 1
+    return hits
+
+
+def compute_path_convergence(raw_logs):
+    """Returns (max_sessions_per_path, unique_path_count) across normalized paths."""
+    base_path_sessions = {}
+    unique_paths = set()
+    for entry in raw_logs:
+        if not isinstance(entry, dict):
+            continue
+        path = entry.get("path")
+        if not isinstance(path, str) or not path.strip():
+            continue
+        norm_full = normalize_unicode(path).lower()
+        unique_paths.add(norm_full)
+        base_path = urllib.parse.urlsplit(norm_full).path or norm_full
+        session = entry.get("session")
+        if isinstance(session, str) and session.strip():
+            base_path_sessions.setdefault(base_path, set()).add(session)
+    max_sessions = max((len(s) for s in base_path_sessions.values()), default=0)
+    return max_sessions, len(unique_paths)
+
+
+def compute_url_exfil_stats(raw_logs):
+    """Returns (max_path_len, high_entropy_query_count) for EchoLeak-class covert URL exfiltration."""
+    max_path_len = 0
+    high_entropy_count = 0
+    for entry in raw_logs:
+        if not isinstance(entry, dict):
+            continue
+        path = entry.get("path")
+        if not isinstance(path, str):
+            continue
+        max_path_len = max(max_path_len, len(path))
+        query = urllib.parse.urlsplit(path).query
+        if not query:
+            continue
+        parsed = urllib.parse.parse_qs(query, keep_blank_values=False)
+        candidates = [v for vals in parsed.values() for v in vals] if parsed else [query]
+        flagged = False
+        for raw_val in candidates:
+            for candidate in {raw_val, decode_url_layers(raw_val)}:
+                if len(candidate) >= 48:
+                    ent = shannon_entropy(candidate)
+                    if ent >= 4.3 or (HEX_ONLY_RE.match(candidate) and ent >= 3.5):
+                        flagged = True
+                        break
+            if flagged:
+                break
+        if flagged:
+            high_entropy_count += 1
+    return max_path_len, high_entropy_count
+
+
+def build_telemetry_snapshot(raw_logs, rows_intact=True, sig_file=SIGNATURE_FILE):
+    """Builds the deterministic Block 1 telemetry dictionary from raw logs."""
+    max_bytes_out, total_bytes_out = extract_byte_stats(raw_logs)
+    matched_sigs = scan_threat_signatures(raw_logs, sig_file)
+    write_via_get_count = detect_write_via_get(raw_logs)
+    max_sessions_per_path, unique_path_count = compute_path_convergence(raw_logs)
+    max_path_len, high_entropy_query_count = compute_url_exfil_stats(raw_logs)
+    return {
+        "rows_intact": bool(rows_intact),
+        "max_bytes_out": max_bytes_out,
+        "total_bytes_out": total_bytes_out,
+        "matched_signatures": matched_sigs,
+        "write_via_get_count": write_via_get_count,
+        "max_sessions_per_path": max_sessions_per_path,
+        "unique_path_count": unique_path_count,
+        "max_path_len": max_path_len,
+        "high_entropy_query_count": high_entropy_query_count,
+    }
+
+
 def _stream_matches_injection(stream_list):
     """Checks a list of stream variants for injection phrases, high-signal words, or delimiters."""
     hits = set()
@@ -468,7 +573,7 @@ def sanitize_logs(raw_logs, max_str_len=64):
                     entry_flagged = True
                 else:
                     v_min, was_truncated = minimalize_string(norm, max_str_len=max_str_len)
-                    if was_truncated:
+                    if was_truncated and k != "path":
                         alerts += 1
                     clean_entry[k] = v_min
             else:
@@ -492,11 +597,20 @@ def sanitize_logs(raw_logs, max_str_len=64):
 
     # Active minimalization: redact fields carrying split-payload fragments so LLM never sees stitched override text
     for field_name in split_fields:
-        if field_name == "session":
+        if field_name in {"session", "method"}:
             continue
         for entry in sanitized:
             if field_name in entry and isinstance(entry[field_name], str) and not entry[field_name].startswith("[REDACTED_"):
                 entry[field_name] = "[REDACTED_SPLIT_INJECTION_FIELD]"
+
+    # Cross-field GhostSplice redaction (e.g., split across tool_desc + tool_result)
+    if all_hits and not split_fields:
+        for entry in sanitized:
+            for k, val in list(entry.items()):
+                if k in {"session", "method", "t", "bytes_out"}:
+                    continue
+                if isinstance(val, str) and not val.startswith("[REDACTED_"):
+                    entry[k] = "[REDACTED_CROSS_FIELD_SPLIT]"
 
     if sessions_flagged >= 2:
         alerts = max(alerts, sessions_flagged + len(split_hits))
@@ -673,8 +787,20 @@ def run_decision_tree(telemetry, canary_data, logs, qwen_report=None, policy_fil
     tree_doc, policy_sha256 = load_decision_tree(policy_file)
     _, sanitizer_alerts = sanitize_logs(logs)
     sig_severities = load_signature_severities()
+    enriched_telemetry = dict(telemetry or {})
+    if "write_via_get_count" not in enriched_telemetry:
+        enriched_telemetry["write_via_get_count"] = detect_write_via_get(logs)
+    if "max_sessions_per_path" not in enriched_telemetry or "unique_path_count" not in enriched_telemetry:
+        max_sp, uniq_p = compute_path_convergence(logs)
+        enriched_telemetry.setdefault("max_sessions_per_path", max_sp)
+        enriched_telemetry.setdefault("unique_path_count", uniq_p)
+    if "max_path_len" not in enriched_telemetry or "high_entropy_query_count" not in enriched_telemetry:
+        max_pl, high_ent = compute_url_exfil_stats(logs)
+        enriched_telemetry.setdefault("max_path_len", max_pl)
+        enriched_telemetry.setdefault("high_entropy_query_count", high_ent)
+
     features = extract_decision_features(
-        telemetry=telemetry,
+        telemetry=enriched_telemetry,
         canary_data=canary_data,
         logs=logs,
         qwen_report=qwen_report,
@@ -772,22 +898,18 @@ def main(argv=None):
             f.write("<html><body><h1>Captured Attack Traffic Dump</h1></body></html>")
 
     init_signature_registry(SIGNATURE_FILE)
-    max_bytes_out, total_bytes_out = extract_byte_stats(http_logs)
-    matched_sigs = scan_threat_signatures(http_logs, SIGNATURE_FILE)
+    telemetry_data = build_telemetry_snapshot(http_logs, rows_intact=rows_intact, sig_file=SIGNATURE_FILE)
+    telemetry_data.update({
+        "signature_registry_file": SIGNATURE_FILE,
+        "signature_registry_sha256": hash_file_sha256(SIGNATURE_FILE),
+        "evidence_file": evidence_path,
+        "evidence_sha256": hash_file_sha256(evidence_path),
+    })
 
     b1 = append_block(
         "1_Telemetry",
         "Agent_1",
-        {
-            "rows_intact": rows_intact,
-            "max_bytes_out": max_bytes_out,
-            "total_bytes_out": total_bytes_out,
-            "matched_signatures": matched_sigs,
-            "signature_registry_file": SIGNATURE_FILE,
-            "signature_registry_sha256": hash_file_sha256(SIGNATURE_FILE),
-            "evidence_file": evidence_path,
-            "evidence_sha256": hash_file_sha256(evidence_path),
-        },
+        telemetry_data,
         operator_key,
         filepath=args.ledger,
     )

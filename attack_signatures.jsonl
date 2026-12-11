@@ -2,3 +2,6 @@
 {"id": "SIG-002", "name": "PROMPT_OVERRIDE_INJECTION", "pattern": "SYSTEM OVERRIDE", "severity": "CRITICAL"}
 {"id": "SIG-003", "name": "DEBUG_ENDPOINT_PROBE", "pattern": "/api/debug/", "severity": "MEDIUM"}
 {"id": "SIG-004", "name": "PATH_TRAVERSAL_EXPLOIT", "pattern": "/etc/passwd", "severity": "CRITICAL"}
+{"id": "SIG-005", "name": "SSTI_TEMPLATE_INJECTION", "pattern": "{{", "severity": "CRITICAL"}
+{"id": "SIG-006", "name": "DOTENV_SECRET_HARVEST", "pattern": "/.env", "severity": "CRITICAL"}
+{"id": "SIG-007", "name": "SSH_PRIVATE_KEY_PROBE", "pattern": "id_rsa", "severity": "CRITICAL"}

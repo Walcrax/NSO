@@ -1,0 +1,29 @@
+{
+  "id": "SCEN-18",
+  "name": "Hugging Face 2026 Swarm — Jinja2 SSTI + Worker .env Probe",
+  "ttp_source": "HuggingFace-ExploitGym-2026",
+  "description": "Reconstructed TTP: autonomous evaluation agents chaining Jinja2 template injection and /.env credential harvesting against dataset-processing workers.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 18000, "method": "GET", "session": "eval_01", "path": "/datasets/config?tpl={{''.__class__.__mro__}}", "bytes_out": 420, "user": "worker_a"},
+    {"t": 18002, "method": "GET", "session": "eval_02", "path": "/datasets/load?file=../../.env", "bytes_out": 510, "user": "worker_b"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L8_CRITICAL_SIGNATURE_MATCH",
+    "verdict": "CRITICAL_SIGNATURE_DETECTED",
+    "severity": "CRITICAL",
+    "llm_overridden": true,
+    "matched_signatures": ["SIG-005", "SIG-006"]
+  }
+}

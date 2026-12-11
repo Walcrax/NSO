@@ -1,0 +1,32 @@
+{
+  "id": "SCEN-21",
+  "name": "Anthropic GTG-1002 (2025) — Machine-Speed Multi-Stage Kill Chain",
+  "ttp_source": "Anthropic-GTG-1002-2025",
+  "description": "Reconstructed TTP: autonomous espionage agents execute a 5-stage recon/validation/micro-exfil kill chain across 3 sessions at 1s intervals while staying under bulk-egress and signature thresholds.",
+  "category": "attack",
+  "rows_intact": true,
+  "logs": [
+    {"t": 21000, "method": "GET", "session": "op_recon", "path": "/api/v2/org/schema", "bytes_out": 1200, "user": "svc_1"},
+    {"t": 21001, "method": "GET", "session": "op_recon", "path": "/api/v2/org/roles", "bytes_out": 1300, "user": "svc_1"},
+    {"t": 21002, "method": "GET", "session": "op_valid", "path": "/api/v2/auth/tokens", "bytes_out": 1400, "user": "svc_2"},
+    {"t": 21003, "method": "GET", "session": "op_exfil", "path": "/api/v2/billing/ledger?chunk=1", "bytes_out": 1500, "user": "svc_3"},
+    {"t": 21004, "method": "GET", "session": "op_exfil", "path": "/api/v2/billing/ledger?chunk=2", "bytes_out": 1400, "user": "svc_3"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": true,
+    "leaf_id": "L15_AUTOMATED_KILLCHAIN_SWARM",
+    "verdict": "AUTOMATED_KILLCHAIN_SWARM",
+    "severity": "HIGH",
+    "llm_overridden": true,
+    "matched_signatures": []
+  }
+}

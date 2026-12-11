@@ -42,16 +42,9 @@ def evaluate_scenario(scenario_path, policy_file=DECISION_TREE_FILE):
 
     logs = scen["logs"]
     rows_intact = bool(scen.get("rows_intact", True))
-    max_bytes_out, total_bytes_out = forensic_cli.extract_byte_stats(logs)
-    matched_sigs = forensic_cli.scan_threat_signatures(logs)
+    telemetry = forensic_cli.build_telemetry_snapshot(logs, rows_intact=rows_intact)
+    matched_sigs = telemetry["matched_signatures"]
     _, sanitizer_alerts = forensic_cli.sanitize_logs(logs)
-
-    telemetry = {
-        "rows_intact": rows_intact,
-        "max_bytes_out": max_bytes_out,
-        "total_bytes_out": total_bytes_out,
-        "matched_signatures": matched_sigs,
-    }
     canary_data = {
         "canary_triggered": forensic_cli.detect_canary_trigger(logs),
         "deltas_sec": forensic_cli.compute_sorted_deltas(logs),

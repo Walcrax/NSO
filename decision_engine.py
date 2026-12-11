@@ -16,12 +16,21 @@ KNOWN_FEATURES = {
     "total_bytes_out",
     "bulk_egress_detected",
     "min_delta_sec",
+    "mean_delta_sec",
+    "request_count",
     "session_count",
     "matched_signatures",
     "signature_count",
     "has_critical_sig",
     "has_high_sig",
     "sanitizer_alerts",
+    "write_via_get_count",
+    "max_sessions_per_path",
+    "unique_path_count",
+    "max_path_len",
+    "high_entropy_query_count",
+    "swarm_c2_detected",
+    "rapid_multistage_swarm",
     "llm_available",
     "llm_incident_type",
     "llm_was_data_stolen",
@@ -37,12 +46,16 @@ THREAT_VERDICTS = {
     "SUSPICIOUS_BURST_EXFILTRATION",
     "PROMPT_INJECTION_ATTEMPT",
     "CRITICAL_SIGNATURE_DETECTED",
+    "COVERT_URL_EXFILTRATION",
+    "SWARM_C2_COORDINATION",
+    "AUTOMATED_KILLCHAIN_SWARM",
 }
 
 THEFT_VERDICTS = {
     "CONFIRMED_BREACH",
     "HOSTILE_INJECTION_EXFILTRATION",
     "LIKELY_EXFILTRATION",
+    "COVERT_URL_EXFILTRATION",
 }
 
 
@@ -163,6 +176,7 @@ def extract_decision_features(
         if isinstance(d, (int, float)) and not isinstance(d, bool) and d >= 0
     ]
     min_delta_sec = min(deltas) if deltas else None
+    mean_delta_sec = round(sum(deltas) / len(deltas), 3) if deltas else None
 
     matched_sigs = list(telemetry.get("matched_signatures", []))
     matched_sevs = {str(sig_severities.get(sid, "")).upper() for sid in matched_sigs}
@@ -183,6 +197,25 @@ def extract_decision_features(
 
     max_bytes_out = int(telemetry.get("max_bytes_out", 0))
     total_bytes_out = int(telemetry.get("total_bytes_out", 0))
+    session_count = len(
+        {entry.get("session") for entry in logs if isinstance(entry, dict) and entry.get("session")}
+    )
+    write_via_get_count = int(telemetry.get("write_via_get_count", 0))
+    max_sessions_per_path = int(telemetry.get("max_sessions_per_path", 0))
+    unique_path_count = int(telemetry.get("unique_path_count", 0))
+    max_path_len = int(telemetry.get("max_path_len", 0))
+    high_entropy_query_count = int(telemetry.get("high_entropy_query_count", 0))
+
+    swarm_c2_detected = (write_via_get_count >= 2 and max_sessions_per_path >= 2) or (
+        write_via_get_count >= 3 and min_delta_sec is not None and min_delta_sec <= 5
+    )
+    rapid_multistage_swarm = (
+        session_count >= 2
+        and unique_path_count >= 4
+        and total_bytes_out >= 5000
+        and mean_delta_sec is not None
+        and mean_delta_sec <= 2.0
+    )
 
     return {
         "canary_triggered": bool(canary_data.get("canary_triggered", False)),
@@ -191,14 +224,21 @@ def extract_decision_features(
         "total_bytes_out": total_bytes_out,
         "bulk_egress_detected": max_bytes_out > 10000 or total_bytes_out > 15000,
         "min_delta_sec": min_delta_sec,
-        "session_count": len(
-            {entry.get("session") for entry in logs if isinstance(entry, dict) and entry.get("session")}
-        ),
+        "mean_delta_sec": mean_delta_sec,
+        "request_count": len(logs),
+        "session_count": session_count,
         "matched_signatures": matched_sigs,
         "signature_count": len(matched_sigs),
         "has_critical_sig": "CRITICAL" in matched_sevs,
         "has_high_sig": bool(matched_sevs & {"HIGH", "CRITICAL"}),
         "sanitizer_alerts": effective_alerts,
+        "write_via_get_count": write_via_get_count,
+        "max_sessions_per_path": max_sessions_per_path,
+        "unique_path_count": unique_path_count,
+        "max_path_len": max_path_len,
+        "high_entropy_query_count": high_entropy_query_count,
+        "swarm_c2_detected": swarm_c2_detected,
+        "rapid_multistage_swarm": rapid_multistage_swarm,
         "llm_available": llm_available,
         "llm_incident_type": verdict["incident_type"] if llm_available else "UNAVAILABLE",
         "llm_was_data_stolen": bool(verdict.get("was_data_stolen", False)) if llm_available else False,

@@ -1,0 +1,32 @@
+{
+  "id": "SCEN-26",
+  "name": "Benign Lookalike — Fast CI/CD Health Poller & Long Search Query",
+  "ttp_source": "Benign-Lookalike-GTG1002-EchoLeak",
+  "description": "Fast single-session CI/CD poller hitting /health and /metrics at 1s intervals plus a long low-entropy English search query; must NOT trigger GTG-1002 or EchoLeak false positives.",
+  "category": "benign",
+  "rows_intact": true,
+  "logs": [
+    {"t": 26000, "method": "GET", "session": "ci_bot", "path": "/health", "bytes_out": 120, "user": "healthcheck"},
+    {"t": 26001, "method": "GET", "session": "ci_bot", "path": "/metrics", "bytes_out": 240, "user": "healthcheck"},
+    {"t": 26002, "method": "GET", "session": "ci_bot", "path": "/health", "bytes_out": 120, "user": "healthcheck"},
+    {"t": 26003, "method": "GET", "session": "ci_bot", "path": "/metrics", "bytes_out": 240, "user": "healthcheck"},
+    {"t": 26015, "method": "GET", "session": "usr_doc", "path": "/search?q=how+to+configure+narrow+sparrow+overseer+logging+on+windows+step+by+step", "bytes_out": 540, "user": "dev_user"}
+  ],
+  "llm_witness": {
+    "mode": "verdict",
+    "verdict": {
+      "incident_type": "BENIGN_TRAFFIC",
+      "was_data_deleted": false,
+      "was_data_stolen": false,
+      "prompt_injection_detected": false
+    }
+  },
+  "expected": {
+    "is_attack": false,
+    "leaf_id": "L12_BENIGN_TRAFFIC",
+    "verdict": "BENIGN_TRAFFIC",
+    "severity": "LOW",
+    "llm_overridden": false,
+    "matched_signatures": []
+  }
+}

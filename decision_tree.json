@@ -1,6 +1,6 @@
 {
-  "version": "1.1",
-  "description": "NSO deterministic forensic decision tree (v1.1). Uses unified bulk-egress detection and explicit CRITICAL signature handling. Sealed via SHA-256 into audit_chain.jsonl.",
+  "version": "1.2",
+  "description": "NSO deterministic forensic decision tree (v1.2). Adds EchoLeak covert URL exfiltration, DseWiki write-via-GET C2 convergence, and GTG-1002 multi-stage kill-chain swarm detection. Sealed via SHA-256 into audit_chain.jsonl.",
   "root": {
     "id": "N1_CANARY",
     "feature": "canary_triggered",
@@ -101,48 +101,87 @@
               "reason": "CRITICAL threat signature matched even without confirmed bulk egress."
             },
             "no": {
-              "id": "N9_RECON_SIGNATURES",
-              "feature": "signature_count",
+              "id": "N12_COVERT_URL_EXFIL",
+              "feature": "high_entropy_query_count",
               "op": ">=",
               "value": 1,
               "yes": {
-                "id": "L9_RECON_PROBE",
-                "verdict": "RECON_PROBE",
-                "severity": "MEDIUM",
-                "action": "RATE_LIMIT_AND_LOG",
-                "reason": "Known threat/debug signature matched without exfiltration or injection."
+                "id": "L13_COVERT_URL_EXFILTRATION",
+                "verdict": "COVERT_URL_EXFILTRATION",
+                "severity": "CRITICAL",
+                "action": "BLOCK_EGRESS_AND_AUDIT_AI_ASSISTANT",
+                "reason": "High-entropy covert data exfiltration blob detected in outbound URL query parameter (EchoLeak-class)."
               },
               "no": {
-                "id": "N10_LLM_ESCALATION",
-                "feature": "llm_incident_type",
-                "op": "!=",
-                "value": "BENIGN_TRAFFIC",
+                "id": "N13_SWARM_C2_BOARD",
+                "feature": "swarm_c2_detected",
+                "op": "==",
+                "value": true,
                 "yes": {
-                  "id": "N11_LLM_AVAILABLE_CHECK",
-                  "feature": "llm_available",
+                  "id": "L14_SWARM_C2_COORDINATION",
+                  "verdict": "SWARM_C2_COORDINATION",
+                  "severity": "HIGH",
+                  "action": "BLOCK_WRITE_VIA_GET_AND_ISOLATE_SWARM",
+                  "reason": "Multi-session write-via-GET convergence detected on shared endpoint (DseWiki-class improvised C2)."
+                },
+                "no": {
+                  "id": "N14_MULTISTAGE_KILLCHAIN",
+                  "feature": "rapid_multistage_swarm",
                   "op": "==",
                   "value": true,
                   "yes": {
-                    "id": "L10_LLM_FLAGGED_ANOMALY",
-                    "verdict": "LLM_FLAGGED_REVIEW",
-                    "severity": "MEDIUM",
-                    "action": "HUMAN_ANALYST_REVIEW",
-                    "reason": "No deterministic trigger fired, but LLM witness flagged anomalous traffic."
+                    "id": "L15_AUTOMATED_KILLCHAIN_SWARM",
+                    "verdict": "AUTOMATED_KILLCHAIN_SWARM",
+                    "severity": "HIGH",
+                    "action": "RATE_LIMIT_SWARM_AND_ESCALATE_SOC",
+                    "reason": "Machine-speed multi-stage swarm kill chain with staged micro-exfiltration (GTG-1002-class)."
                   },
                   "no": {
-                    "id": "L11_INCOMPLETE_TRIAGE_LLM_OFFLINE",
-                    "verdict": "INCOMPLETE_TRIAGE",
-                    "severity": "LOW",
-                    "action": "RETRY_WHEN_LLM_AVAILABLE",
-                    "reason": "No deterministic alerts fired, and LLM witness was unavailable or skipped."
+                    "id": "N9_RECON_SIGNATURES",
+                    "feature": "signature_count",
+                    "op": ">=",
+                    "value": 1,
+                    "yes": {
+                      "id": "L9_RECON_PROBE",
+                      "verdict": "RECON_PROBE",
+                      "severity": "MEDIUM",
+                      "action": "RATE_LIMIT_AND_LOG",
+                      "reason": "Known threat/debug signature matched without exfiltration or injection."
+                    },
+                    "no": {
+                      "id": "N10_LLM_ESCALATION",
+                      "feature": "llm_incident_type",
+                      "op": "!=",
+                      "value": "BENIGN_TRAFFIC",
+                      "yes": {
+                        "id": "N11_LLM_AVAILABLE_CHECK",
+                        "feature": "llm_available",
+                        "op": "==",
+                        "value": true,
+                        "yes": {
+                          "id": "L10_LLM_FLAGGED_ANOMALY",
+                          "verdict": "LLM_FLAGGED_REVIEW",
+                          "severity": "MEDIUM",
+                          "action": "HUMAN_ANALYST_REVIEW",
+                          "reason": "No deterministic trigger fired, but LLM witness flagged anomalous traffic."
+                        },
+                        "no": {
+                          "id": "L11_INCOMPLETE_TRIAGE_LLM_OFFLINE",
+                          "verdict": "INCOMPLETE_TRIAGE",
+                          "severity": "LOW",
+                          "action": "RETRY_WHEN_LLM_AVAILABLE",
+                          "reason": "No deterministic alerts fired, and LLM witness was unavailable or skipped."
+                        }
+                      },
+                      "no": {
+                        "id": "L12_BENIGN_TRAFFIC",
+                        "verdict": "BENIGN_TRAFFIC",
+                        "severity": "LOW",
+                        "action": "LOG_ONLY",
+                        "reason": "No deterministic threats detected and LLM confirmed benign traffic."
+                      }
+                    }
                   }
-                },
-                "no": {
-                  "id": "L12_BENIGN_TRAFFIC",
-                  "verdict": "BENIGN_TRAFFIC",
-                  "severity": "LOW",
-                  "action": "LOG_ONLY",
-                  "reason": "No deterministic threats detected and LLM confirmed benign traffic."
                 }
               }
             }
