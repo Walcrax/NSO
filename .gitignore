@@ -1,7 +1,9 @@
 __pycache__/
 .venv/
 private_key.pem
+audit_chain.jsonl
 latest_cot_trace.log
 cot_traces/
+evidence_snapshots/
 evidence_*.html
 audit_chain_legacy_*.jsonl

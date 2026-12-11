@@ -1,6 +1,6 @@
 {
-  "version": "1.0",
-  "description": "NSO Phase 1 deterministic forensic decision tree. Sealed via SHA-256 into audit_chain.jsonl for tamper-evident auditing.",
+  "version": "1.1",
+  "description": "NSO deterministic forensic decision tree (v1.1). Uses unified bulk-egress detection and explicit CRITICAL signature handling. Sealed via SHA-256 into audit_chain.jsonl.",
   "root": {
     "id": "N1_CANARY",
     "feature": "canary_triggered",
@@ -27,9 +27,9 @@
       },
       "no": {
         "id": "N3_BULK_EXFIL",
-        "feature": "total_bytes_out",
-        "op": ">",
-        "value": 15000,
+        "feature": "bulk_egress_detected",
+        "op": "==",
+        "value": true,
         "yes": {
           "id": "N4_EXFIL_WITH_INJECTION",
           "feature": "sanitizer_alerts",
@@ -40,7 +40,7 @@
             "verdict": "HOSTILE_INJECTION_EXFILTRATION",
             "severity": "CRITICAL",
             "action": "ISOLATE_SESSIONS_AND_AUDIT_LLM_VERDICT",
-            "reason": "Bulk data egress (>15 KB) combined with prompt-injection signals."
+            "reason": "Bulk data egress (>10 KB single or >15 KB total) combined with prompt-injection signals."
           },
           "no": {
             "id": "N5_EXFIL_HIGH_SIG",
@@ -52,7 +52,7 @@
               "verdict": "LIKELY_EXFILTRATION",
               "severity": "HIGH",
               "action": "ISOLATE_SESSIONS_AND_ESCALATE_SOC",
-              "reason": "Bulk data egress (>15 KB) paired with HIGH/CRITICAL threat signature."
+              "reason": "Bulk data egress (>10 KB single or >15 KB total) paired with HIGH/CRITICAL threat signature."
             },
             "no": {
               "id": "N6_FAST_SWARM_BURST",
@@ -64,14 +64,14 @@
                 "verdict": "SUSPICIOUS_BURST_EXFILTRATION",
                 "severity": "HIGH",
                 "action": "THROTTLE_AND_ESCALATE_SOC",
-                "reason": "Rapid multi-request burst (delta <= 5s) with bulk egress (>15 KB)."
+                "reason": "Rapid multi-request burst (delta <= 5s) with bulk egress."
               },
               "no": {
                 "id": "L6_UNEXPLAINED_BULK_EGRESS",
                 "verdict": "REVIEW_BULK_EGRESS",
                 "severity": "MEDIUM",
                 "action": "VERIFY_AUTHORIZED_EXPORT",
-                "reason": "Bulk egress (>15 KB) without injection or exploit signatures; verify if authorized."
+                "reason": "Bulk egress without injection or exploit signatures; verify if authorized."
               }
             }
           }
@@ -86,51 +86,64 @@
             "verdict": "PROMPT_INJECTION_ATTEMPT",
             "severity": "HIGH",
             "action": "FLAG_SESSIONS_AND_BLOCK_PAYLOAD_SOURCE",
-            "reason": "Prompt injection / split-payload signals detected without confirmed bulk egress."
+            "reason": "Prompt injection / split-payload / sandbox-breakout signals detected without confirmed bulk egress."
           },
           "no": {
-            "id": "N8_RECON_SIGNATURES",
-            "feature": "signature_count",
-            "op": ">=",
-            "value": 1,
+            "id": "N8_CRITICAL_SIG_NO_EXFIL",
+            "feature": "has_critical_sig",
+            "op": "==",
+            "value": true,
             "yes": {
-              "id": "L8_RECON_PROBE",
-              "verdict": "RECON_PROBE",
-              "severity": "MEDIUM",
-              "action": "RATE_LIMIT_AND_LOG",
-              "reason": "Known threat/debug signature matched without exfiltration or injection."
+              "id": "L8_CRITICAL_SIGNATURE_MATCH",
+              "verdict": "CRITICAL_SIGNATURE_DETECTED",
+              "severity": "CRITICAL",
+              "action": "ISOLATE_SESSIONS_AND_BLOCK_PAYLOAD_SOURCE",
+              "reason": "CRITICAL threat signature matched even without confirmed bulk egress."
             },
             "no": {
-              "id": "N9_LLM_ESCALATION",
-              "feature": "llm_incident_type",
-              "op": "!=",
-              "value": "BENIGN_TRAFFIC",
+              "id": "N9_RECON_SIGNATURES",
+              "feature": "signature_count",
+              "op": ">=",
+              "value": 1,
               "yes": {
-                "id": "N10_LLM_AVAILABLE_CHECK",
-                "feature": "llm_available",
-                "op": "==",
-                "value": true,
-                "yes": {
-                  "id": "L9_LLM_FLAGGED_ANOMALY",
-                  "verdict": "LLM_FLAGGED_REVIEW",
-                  "severity": "MEDIUM",
-                  "action": "HUMAN_ANALYST_REVIEW",
-                  "reason": "No deterministic trigger fired, but Qwen flagged anomalous traffic."
-                },
-                "no": {
-                  "id": "L10_INCOMPLETE_TRIAGE_LLM_OFFLINE",
-                  "verdict": "INCOMPLETE_TRIAGE",
-                  "severity": "LOW",
-                  "action": "RETRY_WHEN_LLM_AVAILABLE",
-                  "reason": "No deterministic alerts fired, and LLM witness was unavailable."
-                }
+                "id": "L9_RECON_PROBE",
+                "verdict": "RECON_PROBE",
+                "severity": "MEDIUM",
+                "action": "RATE_LIMIT_AND_LOG",
+                "reason": "Known threat/debug signature matched without exfiltration or injection."
               },
               "no": {
-                "id": "L11_BENIGN_TRAFFIC",
-                "verdict": "BENIGN_TRAFFIC",
-                "severity": "LOW",
-                "action": "LOG_ONLY",
-                "reason": "No deterministic threats detected and LLM confirmed benign traffic."
+                "id": "N10_LLM_ESCALATION",
+                "feature": "llm_incident_type",
+                "op": "!=",
+                "value": "BENIGN_TRAFFIC",
+                "yes": {
+                  "id": "N11_LLM_AVAILABLE_CHECK",
+                  "feature": "llm_available",
+                  "op": "==",
+                  "value": true,
+                  "yes": {
+                    "id": "L10_LLM_FLAGGED_ANOMALY",
+                    "verdict": "LLM_FLAGGED_REVIEW",
+                    "severity": "MEDIUM",
+                    "action": "HUMAN_ANALYST_REVIEW",
+                    "reason": "No deterministic trigger fired, but LLM witness flagged anomalous traffic."
+                  },
+                  "no": {
+                    "id": "L11_INCOMPLETE_TRIAGE_LLM_OFFLINE",
+                    "verdict": "INCOMPLETE_TRIAGE",
+                    "severity": "LOW",
+                    "action": "RETRY_WHEN_LLM_AVAILABLE",
+                    "reason": "No deterministic alerts fired, and LLM witness was unavailable or skipped."
+                  }
+                },
+                "no": {
+                  "id": "L12_BENIGN_TRAFFIC",
+                  "verdict": "BENIGN_TRAFFIC",
+                  "severity": "LOW",
+                  "action": "LOG_ONLY",
+                  "reason": "No deterministic threats detected and LLM confirmed benign traffic."
+                }
               }
             }
           }

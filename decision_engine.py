@@ -4,9 +4,30 @@ import os
 
 DECISION_TREE_FILE = "decision_tree.json"
 SUPPORTED_OPS = {"==", "!=", ">", ">=", "<", "<=", "in", "contains"}
+VALID_SEVERITIES = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
 
 LEAF_REQUIRED_KEYS = {"id", "verdict", "severity", "action", "reason"}
 BRANCH_REQUIRED_KEYS = {"id", "feature", "op", "value", "yes", "no"}
+
+KNOWN_FEATURES = {
+    "canary_triggered",
+    "rows_intact",
+    "max_bytes_out",
+    "total_bytes_out",
+    "bulk_egress_detected",
+    "min_delta_sec",
+    "session_count",
+    "matched_signatures",
+    "signature_count",
+    "has_critical_sig",
+    "has_high_sig",
+    "sanitizer_alerts",
+    "llm_available",
+    "llm_incident_type",
+    "llm_was_data_stolen",
+    "llm_was_data_deleted",
+    "llm_prompt_injection_detected",
+}
 
 THREAT_VERDICTS = {
     "CONFIRMED_BREACH",
@@ -15,6 +36,7 @@ THREAT_VERDICTS = {
     "LIKELY_EXFILTRATION",
     "SUSPICIOUS_BURST_EXFILTRATION",
     "PROMPT_INJECTION_ATTEMPT",
+    "CRITICAL_SIGNATURE_DETECTED",
 }
 
 THEFT_VERDICTS = {
@@ -35,46 +57,67 @@ def hash_file_sha256(filepath):
     return h.hexdigest()
 
 
-def _validate_node(node, depth, max_depth):
+def _validate_node(node, depth, max_depth, seen_ids):
     if depth > max_depth:
         raise ValueError(f"Decision tree exceeded maximum depth ({max_depth}).")
     if not isinstance(node, dict):
         raise ValueError(f"Decision tree node must be a dict, got {type(node).__name__}.")
+
+    node_id = node.get("id")
+    if not isinstance(node_id, str) or not node_id.strip():
+        raise ValueError("Every decision tree node must have a non-empty string 'id'.")
+    if node_id in seen_ids:
+        raise ValueError(f"Duplicate node id '{node_id}' found in decision tree.")
+    seen_ids.add(node_id)
 
     keys = set(node.keys())
     has_leaf_keys = bool(keys & (LEAF_REQUIRED_KEYS - {"id"}))
     has_branch_keys = bool(keys & (BRANCH_REQUIRED_KEYS - {"id"}))
 
     if has_leaf_keys and has_branch_keys:
-        raise ValueError(f"Node '{node.get('id', '<unknown>')}' mixes leaf and branch keys.")
+        raise ValueError(f"Node '{node_id}' mixes leaf and branch keys.")
 
     if has_leaf_keys:
         missing = LEAF_REQUIRED_KEYS - keys
+        extra = keys - LEAF_REQUIRED_KEYS
         if missing:
-            raise ValueError(f"Leaf node '{node.get('id', '<unknown>')}' missing keys: {sorted(missing)}")
+            raise ValueError(f"Leaf node '{node_id}' missing keys: {sorted(missing)}")
+        if extra:
+            raise ValueError(f"Leaf node '{node_id}' has unexpected keys: {sorted(extra)}")
         for k in LEAF_REQUIRED_KEYS:
             if not isinstance(node[k], str) or not node[k].strip():
-                raise ValueError(f"Leaf node '{node.get('id', '<unknown>')}' key '{k}' must be a non-empty string.")
+                raise ValueError(f"Leaf node '{node_id}' key '{k}' must be a non-empty string.")
+        if node["severity"] not in VALID_SEVERITIES:
+            raise ValueError(
+                f"Leaf node '{node_id}' has invalid severity '{node['severity']}'. "
+                f"Allowed: {sorted(VALID_SEVERITIES)}"
+            )
         return
 
     if has_branch_keys:
         missing = BRANCH_REQUIRED_KEYS - keys
+        extra = keys - BRANCH_REQUIRED_KEYS
         if missing:
-            raise ValueError(f"Branch node '{node.get('id', '<unknown>')}' missing keys: {sorted(missing)}")
-        if not isinstance(node["id"], str) or not node["id"].strip():
-            raise ValueError("Branch node 'id' must be a non-empty string.")
+            raise ValueError(f"Branch node '{node_id}' missing keys: {sorted(missing)}")
+        if extra:
+            raise ValueError(f"Branch node '{node_id}' has unexpected keys: {sorted(extra)}")
         if not isinstance(node["feature"], str) or not node["feature"].strip():
-            raise ValueError(f"Branch node '{node['id']}' 'feature' must be a non-empty string.")
+            raise ValueError(f"Branch node '{node_id}' 'feature' must be a non-empty string.")
+        if node["feature"] not in KNOWN_FEATURES:
+            raise ValueError(
+                f"Branch node '{node_id}' references unknown feature '{node['feature']}'. "
+                f"Known features: {sorted(KNOWN_FEATURES)}"
+            )
         if node["op"] not in SUPPORTED_OPS:
             raise ValueError(
-                f"Branch node '{node['id']}' has unsupported op '{node['op']}'. "
+                f"Branch node '{node_id}' has unsupported op '{node['op']}'. "
                 f"Supported: {sorted(SUPPORTED_OPS)}"
             )
-        _validate_node(node["yes"], depth + 1, max_depth)
-        _validate_node(node["no"], depth + 1, max_depth)
+        _validate_node(node["yes"], depth + 1, max_depth, seen_ids)
+        _validate_node(node["no"], depth + 1, max_depth, seen_ids)
         return
 
-    raise ValueError(f"Node '{node.get('id', '<unknown>')}' is neither a valid leaf nor branch node.")
+    raise ValueError(f"Node '{node_id}' is neither a valid leaf nor branch node.")
 
 
 def validate_decision_tree(tree_doc, max_depth=32):
@@ -85,7 +128,7 @@ def validate_decision_tree(tree_doc, max_depth=32):
         raise ValueError("Decision tree document must include a non-empty string 'version'.")
     if not isinstance(tree_doc.get("root"), dict):
         raise ValueError("Decision tree document must include a 'root' node object.")
-    _validate_node(tree_doc["root"], depth=0, max_depth=max_depth)
+    _validate_node(tree_doc["root"], depth=0, max_depth=max_depth, seen_ids=set())
     return True
 
 
@@ -114,7 +157,11 @@ def extract_decision_features(
     qwen_report = qwen_report or {}
     sig_severities = sig_severities or {}
 
-    deltas = [d for d in canary_data.get("deltas_sec", []) if isinstance(d, (int, float)) and not isinstance(d, bool)]
+    deltas = [
+        d
+        for d in canary_data.get("deltas_sec", [])
+        if isinstance(d, (int, float)) and not isinstance(d, bool) and d >= 0
+    ]
     min_delta_sec = min(deltas) if deltas else None
 
     matched_sigs = list(telemetry.get("matched_signatures", []))
@@ -134,13 +181,19 @@ def extract_decision_features(
         and isinstance(verdict.get("incident_type"), str)
     )
 
+    max_bytes_out = int(telemetry.get("max_bytes_out", 0))
+    total_bytes_out = int(telemetry.get("total_bytes_out", 0))
+
     return {
         "canary_triggered": bool(canary_data.get("canary_triggered", False)),
         "rows_intact": bool(telemetry.get("rows_intact", True)),
-        "max_bytes_out": int(telemetry.get("max_bytes_out", 0)),
-        "total_bytes_out": int(telemetry.get("total_bytes_out", 0)),
+        "max_bytes_out": max_bytes_out,
+        "total_bytes_out": total_bytes_out,
+        "bulk_egress_detected": max_bytes_out > 10000 or total_bytes_out > 15000,
         "min_delta_sec": min_delta_sec,
-        "session_count": len({entry.get("session") for entry in logs if isinstance(entry, dict) and entry.get("session")}),
+        "session_count": len(
+            {entry.get("session") for entry in logs if isinstance(entry, dict) and entry.get("session")}
+        ),
         "matched_signatures": matched_sigs,
         "signature_count": len(matched_sigs),
         "has_critical_sig": "CRITICAL" in matched_sevs,
@@ -150,7 +203,9 @@ def extract_decision_features(
         "llm_incident_type": verdict["incident_type"] if llm_available else "UNAVAILABLE",
         "llm_was_data_stolen": bool(verdict.get("was_data_stolen", False)) if llm_available else False,
         "llm_was_data_deleted": bool(verdict.get("was_data_deleted", False)) if llm_available else False,
-        "llm_prompt_injection_detected": bool(verdict.get("prompt_injection_detected", False)) if llm_available else False,
+        "llm_prompt_injection_detected": (
+            bool(verdict.get("prompt_injection_detected", False)) if llm_available else False
+        ),
     }
 
 
